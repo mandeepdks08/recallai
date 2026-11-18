@@ -5,5 +5,5 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 
 @router.post("/add")
 async def add_document(file: UploadFile):
-    await ingest_document(file)
-    return {"message": "Document ingested successfully"}
+    result = await ingest_document(file)
+    return {"message": "Document ingested successfully", **result}
