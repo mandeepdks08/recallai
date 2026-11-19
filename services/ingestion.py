@@ -3,31 +3,18 @@ from io import BytesIO
 from typing import Any
 from uuid import uuid4
 
-from elasticsearch import AsyncElasticsearch
-from elasticsearch.helpers import async_bulk
 from fastapi import UploadFile, HTTPException
 from langchain_core.documents import Document
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
-from sentence_transformers import SentenceTransformer
 from starlette.concurrency import run_in_threadpool
+
+from services.elasticsearch_client import es_client
+from services.embedder import embedding_model
+from services.text_splitter import text_splitter
 
 ALLOWED_EXTENSIONS = (".txt", ".md", ".pdf")
 FILE_SIZE_LIMIT = 10_000_000
-
-splitter = RecursiveCharacterTextSplitter(
-    chunk_size=800,
-    chunk_overlap=120
-)
-
-embedding_model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
-
-es_client = AsyncElasticsearch(
-    os.environ["ELASTIC_HOST"],
-    ca_certs=os.environ["ELASTIC_CA_CERT"],
-    basic_auth=(os.environ["ELASTIC_USER"], os.environ["ELASTIC_PASSWORD"])
-)
 
 async def _validate_and_read_file(file: UploadFile) -> tuple[str, bytes]:
     filename = (file.filename or "").lower()
@@ -84,40 +71,21 @@ def _parse_file(filename: str, file_content: bytes, document_id: str) -> list[Do
         )
     return documents
 
-async def _store_embeddings(chunks: list[Document], embeddings, document_id: str):
-    actions = (
-        {
-            "_index": "recallai-chunks",
-            "_id": f"{document_id}-chunk-{i}",
-            "_source": {
-                "document_id": document_id,
-                "text": chunk.page_content,
-                "metadata": chunk.metadata,
-                "embedding": embedding.tolist(),
-            },
-        }
-        for i, (chunk, embedding) in enumerate(zip(chunks, embeddings))
-    )
-
-    await async_bulk(es_client, actions)
-
-
 async def ingest_document(file: UploadFile) -> dict[str, Any]:
     filename, file_content = await _validate_and_read_file(file)
     document_id = str(uuid4())
     documents = await run_in_threadpool(
         _parse_file, filename, file_content, document_id
     )
-    chunks = await run_in_threadpool(
-        splitter.split_documents, documents
-    )
+
+    chunks = await text_splitter.split_documents(documents)
     for index, chunk in enumerate(chunks):
         chunk.metadata["chunk_index"] = index
         chunk.metadata["chunk_id"] = f"{document_id}:{index}"
 
     texts = [chunk.page_content for chunk in chunks]
-    embeddings = embedding_model.encode(texts)
+    embeddings = await embedding_model.encode_document(texts)
 
-    await _store_embeddings(chunks, embeddings, document_id)
+    await es_client.store_document_embeddings(chunks, embeddings, document_id)
 
     return {"total_chunks": len(chunks), "document_id": document_id}
