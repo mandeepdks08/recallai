@@ -1,6 +1,5 @@
 import os
-from dataclasses import dataclass, asdict
-from datetime import datetime
+from dataclasses import asdict
 from typing import Any
 from uuid import uuid4
 
@@ -11,20 +10,7 @@ from elasticsearch import AsyncElasticsearch
 from elasticsearch.helpers import async_bulk
 from langchain_core.documents import Document
 
-@dataclass
-class ConversationTurn:
-    turn_id: str
-    turn_number: int
-    conversation_id: str
-    user_query: str
-    agent_response: str
-    created_at: datetime
-    model: str
-    input_tokens: int
-    output_tokens: int
-    reasoning_tokens: int
-    cached_tokens: int
-    cost: float
+from data_classes.conversation_turn import ConversationTurn
 
 class ElasticsearchClient:
     def __init__(self):

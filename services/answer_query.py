@@ -1,5 +1,4 @@
 import json
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator
 from uuid import uuid4
@@ -7,6 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from openai.types.responses import ResponseStreamEvent, ResponseUsage
 
+from data_classes.llm_usage import LLMUsage
 from prompts import APPLICATION_DETAILS_PROMPT, STREAM_RESPONSE_PROMPT, RAG_DECISION_PROMPT
 from rest_models.query import QueryRequest
 from openai.types.shared_params import Reasoning
@@ -14,28 +14,6 @@ from openai.types.shared_params import Reasoning
 from services.elasticsearch_client import es_client, ConversationTurn
 from services.embedder import embedding_model
 from services.llm_client import llm_client
-
-@dataclass
-class LLMUsage:
-    input_tokens: int
-    output_tokens: int
-    cached_tokens: int
-    reasoning_tokens: int
-    cost: float
-
-    def __init__(self):
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.cached_tokens = 0
-        self.reasoning_tokens = 0
-        self.cost = 0.0
-
-    def update(self, usage: ResponseUsage) -> None:
-        self.input_tokens += usage.input_tokens
-        self.output_tokens += usage.output_tokens
-        self.cached_tokens += usage.input_tokens_details.cached_tokens
-        self.reasoning_tokens += usage.output_tokens_details.reasoning_tokens
-
 
 async def _query_response_llm_call(
         query: str,
