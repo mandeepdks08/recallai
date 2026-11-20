@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from services.conversations import fetch_conversation_history_or_raise
+from services.conversations import conversations_list, fetch_conversation_history_or_raise
 
 router = APIRouter(prefix="/conversation", tags=["conversation"])
 
@@ -12,3 +12,8 @@ async def fetch_conversation_history(conversation_id: str):
         "size": len(conversation_history),
         "conversation_history": conversation_history
     }
+
+@router.get("/list")
+async def list_conversations():
+    conversations = await conversations_list()
+    return {"size": len(conversations), "conversations": conversations}

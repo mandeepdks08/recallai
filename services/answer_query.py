@@ -99,11 +99,6 @@ async def answer_query(request: QueryRequest):
             if usage:
                 llm_usage.update(usage)
 
-    yield f"""data: {json.dumps({
-        'conversation_id': conversation_id, 
-        'source_documents': list(source_documents) if source_documents else []
-    })}\n\n"""
-
     conversation_turn = ConversationTurn(
         turn_id=str(uuid4()),
         turn_number=(conversation_history[-1]["turn_number"]+1) if conversation_history else 1,
@@ -119,4 +114,10 @@ async def answer_query(request: QueryRequest):
         cost=0.0
     )
     await es_client.save_conversation_turn(conversation_turn)
+
+    yield f"""data: {json.dumps({
+        'status': 'completed',
+        'conversation_id': conversation_id,
+        'source_documents': list(source_documents) if source_documents else []
+    })}\n\n"""
 

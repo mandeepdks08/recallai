@@ -88,4 +88,40 @@ class ElasticsearchClient:
             document=asdict(conversation_turn)
         )
 
+    async def fetch_first_and_last_turn_for_each_conversation_id(self) -> ObjectApiResponse[Any]:
+        search_query = {
+            "conversations": {
+              "terms": {
+                "field": "conversation_id",
+                "size": 100,
+                "order": {
+                  "_key": "asc"
+                }
+              },
+              "aggs": {
+                "first_turn": {
+                  "top_hits": {
+                    "size": 1,
+                    "sort": [
+                      { "turn_number": "asc" }
+                    ]
+                  }
+                },
+                "last_turn": {
+                  "top_hits": {
+                    "size": 1,
+                    "sort": [
+                      { "turn_number": "desc" }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        return await self._es_client.search(
+            index="recallai-turns",
+            size=0,
+            aggregations=search_query,
+        )
+
 es_client = ElasticsearchClient()
