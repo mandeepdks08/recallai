@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 from typing import Any, AsyncIterator
 from uuid import uuid4
 
-from fastapi import HTTPException
 from openai.types.responses import ResponseStreamEvent, ResponseUsage
 
 from data_classes.llm_usage import LLMUsage
@@ -11,6 +10,7 @@ from prompts import APPLICATION_DETAILS_PROMPT, STREAM_RESPONSE_PROMPT, RAG_DECI
 from rest_models.query import QueryRequest
 from openai.types.shared_params import Reasoning
 
+from services.conversations import fetch_conversation_history_or_raise
 from services.elasticsearch_client import es_client, ConversationTurn
 from services.embedder import embedding_model
 from services.llm_client import llm_client
@@ -34,18 +34,6 @@ async def _query_response_llm_call(
         }),
         store=False
     )
-
-async def _fetch_conversation_history_or_raise(conversation_id: str) -> list[dict[str, Any]]:
-    es_response = await es_client.fetch_conversation_history(conversation_id)
-    hits = es_response["hits"]["hits"]
-    conversation_history = [hit["_source"] for hit in hits]
-    if not conversation_history:
-        raise HTTPException(
-            status_code=400,
-            detail="No conversation exists with the given conversation id"
-        )
-    conversation_history.sort(key=lambda turn: turn["turn_number"])
-    return conversation_history
 
 async def _rag_decision_llm_call(
         query: str,
@@ -82,7 +70,7 @@ async def answer_query(request: QueryRequest):
     model = "gpt-6-luna"
 
     if conversation_id:
-        conversation_history = await _fetch_conversation_history_or_raise(conversation_id)
+        conversation_history = await fetch_conversation_history_or_raise(conversation_id)
     else:
         conversation_id = str(uuid4())
 
