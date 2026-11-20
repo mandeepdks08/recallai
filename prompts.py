@@ -3,9 +3,9 @@ APPLICATION_DETAILS_PROMPT="""
     related to them in the form of text, markdown, or text-only pdf files. We perform a RAG ingestion pipeline on them 
     and store in our vector database. The user can then ask queries over the data they provided.
     When user sends a query, it could either be answered using the user's query itself, or with the conversation 
-    history, or by performing RAG retrieval to find relevant chunks, or by asking clarifying questions in case the 
-    knowledge base seems to have the data matching the user's query but the confidence is not high, or it cannot be 
-    answered. All queries should be answered by strictly following this criteria.
+    history, or by performing RAG retrieval to find relevant chunks, or by asking clarifying questions in case 
+    conflicting information is present, or it cannot be answered. All queries should be answered by strictly following 
+    this criteria.
 """
 
 RAG_DECISION_PROMPT="""
