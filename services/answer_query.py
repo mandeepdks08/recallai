@@ -66,8 +66,8 @@ async def _rag_decision_llm_call(
     )
     return json.loads(response.output_text), response.usage
 
-async def _perform_rag_retrieval(query: str) -> tuple[set[str], list[str]]:
-    query_embedding = await embedding_model.encode_query(query)
+async def _perform_rag_retrieval(retrieval_query: str) -> tuple[set[str], list[str]]:
+    query_embedding = await embedding_model.encode_query(retrieval_query)
     knn_search_response = await es_client.knn_search(query_embedding.tolist())
     hits = knn_search_response["hits"]["hits"]
     source_documents = {hit["_source"]["metadata"]["filename"] for hit in hits}
@@ -91,7 +91,7 @@ async def answer_query(request: QueryRequest):
     source_documents = []
     source_texts = []
     if rag_decision["action"] == "retrieve":
-        source_documents, source_texts = await _perform_rag_retrieval(query)
+        source_documents, source_texts = await _perform_rag_retrieval(rag_decision["retrieval_query"])
 
     response_stream = await _query_response_llm_call(
         query,
