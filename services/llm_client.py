@@ -1,7 +1,7 @@
 from typing import AsyncIterator, Any
 
 from openai import AsyncOpenAI
-from openai.types.responses import ResponseStreamEvent
+from openai.types.responses import ResponseStreamEvent, Response
 
 
 class LLMClient:
@@ -16,5 +16,10 @@ class LLMClient:
 
         async for event in response_stream:
             yield event
+
+    async def get_response(self, **kwargs) -> Response:
+        return await self._llm_client.responses.create(
+            **kwargs
+        )
 
 llm_client = LLMClient()

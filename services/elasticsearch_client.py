@@ -1,5 +1,8 @@
 import os
+from dataclasses import dataclass, asdict
+from datetime import datetime
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 from elastic_transport import ObjectApiResponse
@@ -8,8 +11,23 @@ from elasticsearch import AsyncElasticsearch
 from elasticsearch.helpers import async_bulk
 from langchain_core.documents import Document
 
+@dataclass
+class ConversationTurn:
+    turn_id: str
+    turn_number: int
+    conversation_id: str
+    user_query: str
+    agent_response: str
+    created_at: datetime
+    model: str
+    input_tokens: int
+    output_tokens: int
+    reasoning_tokens: int
+    cached_tokens: int
+    cost: float
+
 class ElasticsearchClient:
-    def __int__(self):
+    def __init__(self):
         self._es_client = AsyncElasticsearch(
             os.environ["ELASTIC_HOST"],
             ca_certs=os.environ["ELASTIC_CA_CERT"],
@@ -52,6 +70,36 @@ class ElasticsearchClient:
             },
             size=5,
             source_includes=["text", "document_id", "metadata"]
+        )
+
+    async def fetch_conversation_history(
+            self,
+            conversation_id: str
+    ) -> ObjectApiResponse[Any]:
+        return await self._es_client.search(
+            index="recallai-turns",
+            query={
+                "bool": {
+                    "filter": [
+                        {"term": {"conversation_id": conversation_id}}
+                    ]
+                }
+            },
+            size=20,
+            sort=[
+                {"turn_number": "desc"}
+            ],
+            source_includes=["turn_number", "user_query", "agent_response"]
+        )
+
+    async def save_conversation_turn(
+            self,
+            conversation_turn: ConversationTurn
+    ) -> None:
+        await self._es_client.index(
+            index="recallai-turns",
+            id=str(uuid4()),
+            document=asdict(conversation_turn)
         )
 
 es_client = ElasticsearchClient()
