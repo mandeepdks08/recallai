@@ -1,6 +1,6 @@
 import json
-from datetime import datetime, timezone
-from typing import Any, AsyncIterator
+import logging
+from typing import Any, AsyncIterator, AsyncGenerator
 from uuid import uuid4
 
 from openai.types.responses import ResponseStreamEvent, ResponseUsage
@@ -15,6 +15,8 @@ from services.conversations import fetch_conversation_history_or_raise, store_co
 from services.elasticsearch_client import es_client
 from services.embedder import embedding_model
 from services.llm_client import llm_client
+
+logger = logging.getLogger(__name__)
 
 async def _query_response_llm_call(
         query: str,
@@ -105,7 +107,7 @@ async def _update_elasticsearch(
         await update_conversation_summary_last_activity(conversation_id)
 
 
-async def answer_query(request: QueryRequest):
+async def answer_query(request: QueryRequest) -> AsyncGenerator[str]:
     query = request.query
     conversation_id = request.conversation_id
     llm_usage = LLMUsage()
@@ -114,14 +116,20 @@ async def answer_query(request: QueryRequest):
 
     if conversation_id:
         conversation_history = await fetch_conversation_history_or_raise(conversation_id)
+        logger.info(
+            f"""Conversation history fetched for conversation id {conversation_id}, 
+            history size: {len(conversation_history)}"""
+        )
     else:
         conversation_id = str(uuid4())
+        logger.info(f"Conversation id created: {conversation_id}")
 
     rag_decision, usage = await _rag_decision_llm_call(query, conversation_history, model)
     llm_usage.update(usage)
     source_documents = []
     source_texts = []
     if rag_decision["action"] == "retrieve":
+        logger.info(f"RAG Decision: retrieve, retrieval query {rag_decision['retrieval_query']}")
         source_documents, source_texts = await _perform_rag_retrieval(rag_decision["retrieval_query"])
 
     response_stream = await _query_response_llm_call(

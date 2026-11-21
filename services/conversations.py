@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import uuid4
@@ -17,6 +18,7 @@ CONVERSATION_SUMMARY_MODEL = "gpt-6-luna"
 CONVERSATION_SUMMARY_INDEX = "recallai-conversation-summaries"
 CONVERSATION_TURNS_INDEX = "recallai-turns"
 
+logger = logging.getLogger(__name__)
 
 def _create_conversation_summary_input(
         interactions: list[dict[str, Any]],
@@ -54,6 +56,10 @@ async def store_conversation_turn(
         index=CONVERSATION_TURNS_INDEX,
         document=conversation_turn
     )
+    logger.info(
+        f"""Conversation turn created with turn id {conversation_turn.turn_id} 
+        and conversation id {conversation_id}"""
+    )
 
 async def create_conversation_summary_doc(
         conversation_id: str,
@@ -90,6 +96,7 @@ async def create_conversation_summary_doc(
         index=CONVERSATION_SUMMARY_INDEX,
         document=conversation_summary
     )
+    logger.info(f"Created conversation summary doc for conversation id {conversation_id}")
 
 async def update_conversation_summary(
         conversation_id: str,
@@ -124,6 +131,10 @@ async def update_conversation_summary(
             "summary": output_dict["summary"]
         }
     )
+    logger.info(
+        f"""Updated conversation summary doc for conversation id {conversation_id},
+        interactions length {len(interactions)}"""
+    )
 
 async def update_conversation_summary_last_activity(
         conversation_id: str
@@ -137,16 +148,17 @@ async def update_conversation_summary_last_activity(
             "updated_at": now
         }
     )
+    logger.info(f"Updated last activity for conversation id {conversation_id}")
 
 async def fetch_conversation_history_or_raise(conversation_id: str) -> list[dict[str, Any]]:
     es_response = await es_client.fetch_conversation_history(conversation_id, size=20)
     hits = es_response["hits"]["hits"]
-    conversation_history = [hit["_source"] for hit in hits]
-    if not conversation_history:
+    if not hits:
         raise HTTPException(
             status_code=400,
             detail=f"No conversation exists with the given the conversation id: {conversation_id}"
         )
+    conversation_history = [hit["_source"] for hit in hits]
     conversation_history.sort(key=lambda turn: turn["turn_number"])
     return conversation_history
 
