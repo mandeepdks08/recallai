@@ -10,8 +10,9 @@ from prompts import APPLICATION_DETAILS_PROMPT, STREAM_RESPONSE_PROMPT, RAG_DECI
 from rest_models.query import QueryRequest
 from openai.types.shared_params import Reasoning
 
-from services.conversations import fetch_conversation_history_or_raise
-from services.elasticsearch_client import es_client, ConversationTurn
+from services.conversations import fetch_conversation_history_or_raise, store_conversation_turn, \
+    create_conversation_summary_doc, update_conversation_summary, update_conversation_summary_last_activity
+from services.elasticsearch_client import es_client
 from services.embedder import embedding_model
 from services.llm_client import llm_client
 
@@ -62,6 +63,48 @@ async def _perform_rag_retrieval(retrieval_query: str) -> tuple[set[str], list[s
     source_texts = [hit["_source"]["text"] for hit in hits]
     return source_documents, source_texts
 
+
+async def _update_elasticsearch(
+        conversation_id: str,
+        conversation_history: list[dict[str, Any]],
+        user_query: str,
+        agent_response: str,
+        model: str,
+        llm_usage: LLMUsage
+):
+    # Create the user-agent turn record
+    turn_number = (conversation_history[-1]["turn_number"] + 1) if conversation_history else 1
+    await store_conversation_turn(
+        conversation_id,
+        turn_number,
+        user_query,
+        agent_response,
+        model,
+        llm_usage
+    )
+
+    # Update conversation summary index
+    if turn_number == 1:
+        await create_conversation_summary_doc(
+            conversation_id,
+            user_query,
+            agent_response
+        )
+    elif turn_number % 5 == 0:
+        interactions = conversation_history[-4:]
+        interactions.append({
+            "user_query": user_query,
+            "agent_response": agent_response,
+            "turn_number": turn_number
+        })
+        await update_conversation_summary(
+            conversation_id,
+            interactions
+        )
+    else:
+        await update_conversation_summary_last_activity(conversation_id)
+
+
 async def answer_query(request: QueryRequest):
     query = request.query
     conversation_id = request.conversation_id
@@ -99,21 +142,14 @@ async def answer_query(request: QueryRequest):
             if usage:
                 llm_usage.update(usage)
 
-    conversation_turn = ConversationTurn(
-        turn_id=str(uuid4()),
-        turn_number=(conversation_history[-1]["turn_number"]+1) if conversation_history else 1,
-        conversation_id=conversation_id,
-        user_query=query,
-        agent_response=agent_response,
-        created_at=datetime.now(timezone.utc),
-        model=model,
-        input_tokens=llm_usage.input_tokens,
-        output_tokens=llm_usage.output_tokens,
-        cached_tokens=llm_usage.cached_tokens,
-        reasoning_tokens=llm_usage.reasoning_tokens,
-        cost=0.0
+    await _update_elasticsearch(
+        conversation_id,
+        conversation_history,
+        query,
+        agent_response,
+        model,
+        llm_usage
     )
-    await es_client.save_conversation_turn(conversation_turn)
 
     yield f"""data: {json.dumps({
         'status': 'completed',

@@ -37,3 +37,16 @@ STREAM_RESPONSE_PROMPT = """
     "user_query", "agent_response", and "turn_number" field. "turn_number" field tells the ordering between user-agent 
     turns. Higher value means the turn is recent, lower value means the turn is old.     
 """
+
+CONVERSATION_SUMMARY_PROMPT="""
+    Given the user-agent interactions and the current summary of this conversation. You have to create updated summary
+    and decide appropriate short title (max 7 words) of the conversation and return the response in the following JSON 
+    structure. Note that during the first interaction of the conversation you will receive only one user-agent 
+    interaction pair, and an empty summary. Post that you will receive last five interaction pairs along with the 
+    current summary.   
+    Response structure -
+    {
+        "title": "",
+        "summary": ""
+    }
+"""

@@ -1,3 +1,6 @@
+from datetime import datetime
+from typing import Optional
+
 from fastapi import APIRouter
 
 from services.conversations import conversations_list, fetch_conversation_history_or_raise
@@ -14,6 +17,5 @@ async def fetch_conversation_history(conversation_id: str):
     }
 
 @router.get("/list")
-async def list_conversations():
-    conversations = await conversations_list()
-    return {"size": len(conversations), "conversations": conversations}
+async def list_conversations(cursor: Optional[datetime] = None):
+    return await conversations_list(cursor)
