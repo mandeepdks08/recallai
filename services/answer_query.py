@@ -107,7 +107,7 @@ async def _update_elasticsearch(
         await update_conversation_summary_last_activity(conversation_id)
 
 
-async def answer_query(request: QueryRequest) -> AsyncGenerator[str]:
+async def answer_query(request: QueryRequest):
     query = request.query
     conversation_id = request.conversation_id
     llm_usage = LLMUsage()
