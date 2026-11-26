@@ -150,6 +150,12 @@ async def answer_query(request: QueryRequest):
             if usage:
                 llm_usage.update(usage)
 
+    yield f"""data: {json.dumps({
+        'status': 'completed',
+        'conversation_id': conversation_id,
+        'source_documents': list(source_documents) if source_documents else []
+    })}\n\n"""
+
     await _update_elasticsearch(
         conversation_id,
         conversation_history,
@@ -158,10 +164,4 @@ async def answer_query(request: QueryRequest):
         model,
         llm_usage
     )
-
-    yield f"""data: {json.dumps({
-        'status': 'completed',
-        'conversation_id': conversation_id,
-        'source_documents': list(source_documents) if source_documents else []
-    })}\n\n"""
 

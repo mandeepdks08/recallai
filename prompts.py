@@ -1,11 +1,35 @@
 APPLICATION_DETAILS_PROMPT="""
-    This is an application that acts like a user's personal AI Agent. The user provides information about themselves or 
-    related to them in the form of text, markdown, or text-only pdf files. We perform a RAG ingestion pipeline on them 
-    and store in our vector database. The user can then ask queries over the data they provided.
-    When user sends a query, it could either be answered using the user's query itself, or with the conversation 
-    history, or by performing RAG retrieval to find relevant chunks, or by asking clarifying questions in case 
-    conflicting information is present, or it cannot be answered. All queries should be answered by strictly following 
-    this criteria.
+    Application details -
+    ```
+    The purpose of this application -
+    - A personal AI assistant for a single user
+    
+    Features of this application -
+    - Allow user to add documents
+    - Search information in the added documents
+    - Ask questions over the information provided in the documents
+    - Answer questions based on the information stored about the user
+    
+    Operating rules -
+    - Answer only based on the documents provided and the information stored about the user
+    - Ask clarifying questions when the intent is not clear or the retrieved information has ambiguity
+    - Politely reject the requests that are not as per the operating rules
+    ```
+"""
+
+TOOL_CALL_PROMPT="""
+    Given the conversation context and the user query, decide if the query can be answered with the data available or 
+    a tool call is required. Provided below is the list of available tools. Each tool has a description, name, input
+    arguments, and possible values for each argument (if any). Respond in JSON format with the following fields - 
+    - "action": Value should be "tool_call" if a tool call is required, otherwise "none" 
+    - "tool_name": Value should be the name of the tool to be called
+    - "arguments": Value should be a JSON object of argument name and argument value key-value pairs
+    The "tool_name" and "arguments" fields are to be sent only when tool call is required. Otherwise they should be null.
+    
+    Available tools - 
+    ```
+    {available_tools}
+    ```
 """
 
 RAG_DECISION_PROMPT="""
