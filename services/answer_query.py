@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Any, AsyncIterator, AsyncGenerator
+from typing import Any, AsyncIterator
 from uuid import uuid4
 
 from openai.types.responses import ResponseStreamEvent, ResponseUsage

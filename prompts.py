@@ -20,7 +20,8 @@ APPLICATION_DETAILS_PROMPT="""
 TOOL_CALL_PROMPT="""
     Given the conversation context and the user query, decide if the query can be answered with the data available or 
     a tool call is required. Provided below is the list of available tools. Each tool has a description, name, input
-    arguments, and possible values for each argument (if any). Respond in JSON format with the following fields - 
+    arguments, and possible values for each argument (if any). Return a JSON array of objects, with each object mapping 
+    to one tool call. Each object should contain the following fields - 
     - "action": Value should be "tool_call" if a tool call is required, otherwise "none" 
     - "tool_name": Value should be the name of the tool to be called
     - "arguments": Value should be a JSON object of argument name and argument value key-value pairs
