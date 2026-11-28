@@ -1,10 +1,7 @@
 from typing import Any, Union
 
-from services.documents_search import search_documents
+from services.tools import TOOLS_REGISTRY
 
-TOOLS_REGISTRY = {
-    "search_documents": search_documents
-}
 
 async def execute_tool_call(
         tool_name: str,

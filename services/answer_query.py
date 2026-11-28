@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Union
 from uuid import uuid4
 
 from openai.types.responses import ResponseStreamEvent, ResponseUsage
@@ -13,26 +13,49 @@ from rest_models.query import QueryRequest
 from services.conversations import fetch_conversation_history_or_raise, store_conversation_turn, \
     create_conversation_summary_doc, update_conversation_summary, update_conversation_summary_last_activity
 from services.llm_client import llm_client
+from services.tools import AVAILABLE_TOOLS
 from services.tools_executor import execute_tool_call
 
 logger = logging.getLogger(__name__)
-AVAILABLE_TOOLS = [
-    {
-        "type": "function",
-        "name": "search_documents",
-        "description": "Perform a RAG retrieval over the indexed documents to find chunks related to the user query",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "retrieval_query": {
-                    "type": "string",
-                    "description": "Raw user query or re-written user query to perform vector search over the indexed documents"
-                }
-            },
-            "required": ["retrieval_query"]
-        }
-    }
-]
+
+def _initialize_messages(
+        user_query: str,
+        conversation_history: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    messages = []
+    for history in conversation_history:
+        messages.append({
+            "role": "user",
+            "content": history["user_query"]
+        })
+        messages.append({
+            "role": "assistant",
+            "content": history["agent_response"]
+        })
+    messages.append({
+        "role": "user",
+        "content": user_query
+    })
+    return messages
+
+def _update_messages_with_tool_call_result(
+        messages: list[dict[str, Any]],
+        tool_call: ToolDecisionResponse,
+        tool_call_result: Union[dict[str, Any], list[dict[str, Any]]]
+):
+    tool_name = tool_call.name
+    tool_call_arguments = tool_call.arguments
+    messages.append({
+        "type": "function_call",
+        "call_id": tool_call.call_id,
+        "name": tool_name,
+        "arguments": json.dumps(tool_call_arguments)
+    })
+    messages.append({
+        "type": "function_call_output",
+        "call_id": tool_call.call_id,
+        "output": json.dumps(tool_call_result)
+    })
 
 async def _query_response_llm_call(
         messages: list[dict[str, Any]]
@@ -63,7 +86,6 @@ async def _tool_call_decision_llm_call(
         )
         for item in llm_response.output if item.type == "function_call"
     ]
-    logger.info(f"Tool call decision output text {llm_response.output}")
     return tool_calls, llm_response.usage
 
 
@@ -125,20 +147,7 @@ async def answer_query(request: QueryRequest):
         conversation_id = str(uuid4())
         logger.info(f"Conversation id created: {conversation_id}")
 
-    messages = []
-    for history in conversation_history:
-        messages.append({
-            "role": "user",
-            "content": history["user_query"]
-        })
-        messages.append({
-            "role": "assistant",
-            "content": history["agent_response"]
-        })
-    messages.append({
-        "role": "user",
-        "content": query
-    })
+    messages = _initialize_messages(query, conversation_history)
 
     agent_iterations = 0
     source_documents = set()
@@ -146,22 +155,10 @@ async def answer_query(request: QueryRequest):
         tool_calls, usage = await _tool_call_decision_llm_call(messages)
         llm_usage.update(usage)
         for tool_call in tool_calls:
-            tool_name = tool_call.name
-            tool_call_arguments = tool_call.arguments
-            tool_call_result = await execute_tool_call(tool_name, tool_call_arguments)
+            tool_call_result = await execute_tool_call(tool_call.name, tool_call.arguments)
             if isinstance(tool_call_result, dict) and "source_documents" in tool_call_result:
                 source_documents.update(tool_call_result["source_documents"])
-            messages.append({
-                "type": "function_call",
-                "call_id": tool_call.call_id,
-                "name": tool_name,
-                "arguments": json.dumps(tool_call_arguments)
-            })
-            messages.append({
-                "type": "function_call_output",
-                "call_id": tool_call.call_id,
-                "output": json.dumps(tool_call_result)
-            })
+            _update_messages_with_tool_call_result(messages, tool_call, tool_call_result)
         agent_iterations += 1
         if agent_iterations == 3 or not tool_calls:
             break
