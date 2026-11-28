@@ -6,64 +6,65 @@ from uuid import uuid4
 from openai.types.responses import ResponseStreamEvent, ResponseUsage
 
 from data_classes.llm_usage import LLMUsage
-from prompts import APPLICATION_DETAILS_PROMPT, STREAM_RESPONSE_PROMPT, RAG_DECISION_PROMPT
+from prompts import APPLICATION_DETAILS_PROMPT, TOOL_CALL_PROMPT
+from rest_models.llm_models import ToolDecisionResponse
 from rest_models.query import QueryRequest
-from openai.types.shared_params import Reasoning
 
 from services.conversations import fetch_conversation_history_or_raise, store_conversation_turn, \
     create_conversation_summary_doc, update_conversation_summary, update_conversation_summary_last_activity
-from services.elasticsearch_client import es_client
-from services.embedder import embedding_model
 from services.llm_client import llm_client
+from services.tools_executor import execute_tool_call
 
 logger = logging.getLogger(__name__)
+AVAILABLE_TOOLS = [
+    {
+        "type": "function",
+        "name": "search_documents",
+        "description": "Perform a RAG retrieval over the indexed documents to find chunks related to the user query",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "retrieval_query": {
+                    "type": "string",
+                    "description": "Raw user query or re-written user query to perform vector search over the indexed documents"
+                }
+            },
+            "required": ["retrieval_query"]
+        }
+    }
+]
 
 async def _query_response_llm_call(
-        query: str,
-        conversation_history: list[dict[str, Any]],
-        source_texts: list[str],
-        model: str
+        messages: list[dict[str, Any]]
 ) -> AsyncIterator[ResponseStreamEvent]:
-    reasoning_config: Reasoning = {"effort": "low"}
-    instructions = APPLICATION_DETAILS_PROMPT + STREAM_RESPONSE_PROMPT
-    return llm_client.get_response_stream(
-        model=model,
-        instructions=instructions,
-        reasoning=reasoning_config,
-        input=json.dumps({
-            "query": query,
-            "history": conversation_history,
-            "sources": source_texts
-        }),
-        store=False
+    return await llm_client.get_response(
+        instructions=APPLICATION_DETAILS_PROMPT,
+        input=messages,
+        stream=True
     )
 
-async def _rag_decision_llm_call(
-        query: str,
-        conversation_history: list[dict[str, Any]],
-        model: str
-) -> tuple[dict[str, Any], ResponseUsage]:
-    reasoning_config: Reasoning = {"effort": "low"}
-    instructions = APPLICATION_DETAILS_PROMPT + RAG_DECISION_PROMPT
-    response = await llm_client.get_response(
-        model=model,
+async def _tool_call_decision_llm_call(
+        messages: list[dict[str, Any]],
+) -> tuple[list[ToolDecisionResponse], ResponseUsage]:
+    instructions = APPLICATION_DETAILS_PROMPT + TOOL_CALL_PROMPT
+    llm_response = await llm_client.get_response(
         instructions=instructions,
-        reasoning=reasoning_config,
-        input=json.dumps({
-            "query": query,
-            "history": conversation_history
-        }),
-        store=False
+        input=messages,
+        tools=AVAILABLE_TOOLS,
+        store=False,
     )
-    return json.loads(response.output_text), response.usage
-
-async def _perform_rag_retrieval(retrieval_query: str) -> tuple[set[str], list[str]]:
-    query_embedding = await embedding_model.encode_query(retrieval_query)
-    knn_search_response = await es_client.knn_search(query_embedding.tolist())
-    hits = knn_search_response["hits"]["hits"]
-    source_documents = {hit["_source"]["metadata"]["filename"] for hit in hits}
-    source_texts = [hit["_source"]["text"] for hit in hits]
-    return source_documents, source_texts
+    tool_calls = [
+        ToolDecisionResponse(
+            id=item.id,
+            call_id=item.call_id,
+            type=item.type,
+            name=item.name,
+            arguments=item.arguments
+        )
+        for item in llm_response.output if item.type == "function_call"
+    ]
+    logger.info(f"Tool call decision output text {llm_response.output}")
+    return tool_calls, llm_response.usage
 
 
 async def _update_elasticsearch(
@@ -124,20 +125,49 @@ async def answer_query(request: QueryRequest):
         conversation_id = str(uuid4())
         logger.info(f"Conversation id created: {conversation_id}")
 
-    rag_decision, usage = await _rag_decision_llm_call(query, conversation_history, model)
-    llm_usage.update(usage)
-    source_documents = []
-    source_texts = []
-    if rag_decision["action"] == "retrieve":
-        logger.info(f"RAG Decision: retrieve, retrieval query {rag_decision['retrieval_query']}")
-        source_documents, source_texts = await _perform_rag_retrieval(rag_decision["retrieval_query"])
+    messages = []
+    for history in conversation_history:
+        messages.append({
+            "role": "user",
+            "content": history["user_query"]
+        })
+        messages.append({
+            "role": "assistant",
+            "content": history["agent_response"]
+        })
+    messages.append({
+        "role": "user",
+        "content": query
+    })
 
-    response_stream = await _query_response_llm_call(
-        query,
-        conversation_history,
-        source_texts,
-        model
-    )
+    agent_iterations = 0
+    source_documents = set()
+    while True:
+        tool_calls, usage = await _tool_call_decision_llm_call(messages)
+        llm_usage.update(usage)
+        for tool_call in tool_calls:
+            tool_name = tool_call.name
+            tool_call_arguments = tool_call.arguments
+            tool_call_result = await execute_tool_call(tool_name, tool_call_arguments)
+            if isinstance(tool_call_result, dict) and "source_documents" in tool_call_result:
+                source_documents.update(tool_call_result["source_documents"])
+            messages.append({
+                "type": "function_call",
+                "call_id": tool_call.call_id,
+                "name": tool_name,
+                "arguments": json.dumps(tool_call_arguments)
+            })
+            messages.append({
+                "type": "function_call_output",
+                "call_id": tool_call.call_id,
+                "output": json.dumps(tool_call_result)
+            })
+        agent_iterations += 1
+        if agent_iterations == 3 or not tool_calls:
+            break
+
+    logger.info(f"Agent iterations: {agent_iterations}")
+    response_stream = await _query_response_llm_call(messages)
 
     agent_response = ""
     async for event in response_stream:

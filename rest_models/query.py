@@ -4,4 +4,4 @@ from pydantic import BaseModel
 
 class QueryRequest(BaseModel):
     query: str
-    conversation_id: Optional[str]
+    conversation_id: Optional[str] = None
