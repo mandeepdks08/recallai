@@ -1,4 +1,3 @@
-import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -9,11 +8,11 @@ from fastapi import HTTPException
 from data_classes.conversation_summary import ConversationSummary
 from data_classes.conversation_turn import ConversationTurn
 from data_classes.llm_usage import LLMUsage
-from prompts import APPLICATION_DETAILS_PROMPT, CONVERSATION_SUMMARY_PROMPT
+from prompts import SYSTEM_PROMPT, CONVERSATION_SUMMARY_PROMPT
 from services.elasticsearch_client import es_client
 from services.llm_client import llm_client
 
-CONVERSATION_SUMMARY_UPDATE_PROMPT = APPLICATION_DETAILS_PROMPT + CONVERSATION_SUMMARY_PROMPT
+CONVERSATION_SUMMARY_UPDATE_PROMPT = f"{SYSTEM_PROMPT}\n{CONVERSATION_SUMMARY_PROMPT}"
 CONVERSATION_SUMMARY_MODEL = "gpt-6-luna"
 CONVERSATION_SUMMARY_INDEX = "recallai-conversation-summaries"
 CONVERSATION_TURNS_INDEX = "recallai-turns"
@@ -21,13 +20,25 @@ CONVERSATION_TURNS_INDEX = "recallai-turns"
 logger = logging.getLogger(__name__)
 
 def _create_conversation_summary_input(
-        interactions: list[dict[str, Any]],
-        current_summary: str
-):
-    return {
-        "interactions": interactions,
-        "current_summary": current_summary
-    }
+        conversation_history: list[dict[str, Any]],
+        existing_summary: str
+) -> list[dict[str, Any]]:
+    history = conversation_history[-6:] if len(conversation_history) > 6 else conversation_history
+    messages = []
+    for item in history:
+        messages.append({
+            "role": "user",
+            "content": item["user_query"]
+        })
+        messages.append({
+            "role": "assistant",
+            "content": item["agent_response"]
+        })
+    messages.append({
+        "role": "user",
+        "content": f"Generate the updated summary. Existing summary - \n{existing_summary}"
+    })
+    return messages
 
 async def store_conversation_turn(
         conversation_id: str,
@@ -64,30 +75,12 @@ async def store_conversation_turn(
 async def create_conversation_summary_doc(
         conversation_id: str,
         user_query: str,
-        agent_response: str
 ):
-    interactions = [
-        {
-            "user_query": user_query,
-            "agent_response": agent_response,
-            "turn_number": 1
-        }
-    ]
-    llm_response = await llm_client.get_response(
-        model=CONVERSATION_SUMMARY_MODEL,
-        instructions=CONVERSATION_SUMMARY_UPDATE_PROMPT,
-        input=json.dumps(_create_conversation_summary_input(
-            interactions=interactions,
-            current_summary=""
-        )),
-        store=False
-    )
-    output_dict = json.loads(llm_response.output_text)
     conversation_summary = ConversationSummary(
         conversation_id=conversation_id,
         last_activity=datetime.now(timezone.utc),
-        title=output_dict["title"],
-        summary=output_dict["summary"],
+        title=user_query,
+        summary="",
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc)
     )
@@ -100,26 +93,17 @@ async def create_conversation_summary_doc(
 
 async def update_conversation_summary(
         conversation_id: str,
-        interactions: list[dict[str, Any]]
+        conversation_history: list[dict[str, Any]]
 ):
     conversation_summary = await es_client.fetch_conversation_summary(conversation_id)
-    interactions = [
-        {
-            "user_query": interaction["user_query"],
-            "agent_response": interaction["agent_response"],
-            "turn_number": interaction["turn_number"]
-        }
-        for interaction in interactions
-    ]
     llm_response = await llm_client.get_response(
         model=CONVERSATION_SUMMARY_MODEL,
         instructions=CONVERSATION_SUMMARY_UPDATE_PROMPT,
-        input=json.dumps(_create_conversation_summary_input(
-            interactions=interactions,
-            current_summary=conversation_summary.summary
-        ))
+        input=_create_conversation_summary_input(
+            conversation_history,
+            conversation_summary.summary
+        )
     )
-    output_dict = json.loads(llm_response.output_text)
     now = datetime.now(timezone.utc)
     await es_client.update_document(
         index=CONVERSATION_SUMMARY_INDEX,
@@ -127,14 +111,11 @@ async def update_conversation_summary(
         updates={
             "last_activity": now,
             "updated_at": now,
-            "title": output_dict["title"],
-            "summary": output_dict["summary"]
+            # "title": output_dict["title"],
+            "summary": llm_response.output_text
         }
     )
-    logger.info(
-        f"""Updated conversation summary doc for conversation id {conversation_id},
-        interactions length {len(interactions)}"""
-    )
+    logger.info(f"Updated conversation summary doc for conversation id {conversation_id}")
 
 async def update_conversation_summary_last_activity(
         conversation_id: str

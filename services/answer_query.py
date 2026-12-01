@@ -6,7 +6,7 @@ from uuid import uuid4
 from openai.types.responses import ResponseStreamEvent, ResponseUsage
 
 from data_classes.llm_usage import LLMUsage
-from prompts import APPLICATION_DETAILS_PROMPT, TOOL_CALL_PROMPT
+from prompts import SYSTEM_PROMPT
 from rest_models.llm_models import ToolDecisionResponse
 from rest_models.query import QueryRequest
 
@@ -61,7 +61,7 @@ async def _query_response_llm_call(
         messages: list[dict[str, Any]]
 ) -> AsyncIterator[ResponseStreamEvent]:
     return await llm_client.get_response(
-        instructions=APPLICATION_DETAILS_PROMPT,
+        instructions=SYSTEM_PROMPT,
         input=messages,
         stream=True
     )
@@ -69,9 +69,8 @@ async def _query_response_llm_call(
 async def _tool_call_decision_llm_call(
         messages: list[dict[str, Any]],
 ) -> tuple[list[ToolDecisionResponse], ResponseUsage]:
-    instructions = APPLICATION_DETAILS_PROMPT + TOOL_CALL_PROMPT
     llm_response = await llm_client.get_response(
-        instructions=instructions,
+        instructions=SYSTEM_PROMPT,
         input=messages,
         tools=AVAILABLE_TOOLS,
         store=False,
@@ -112,19 +111,12 @@ async def _update_elasticsearch(
     if turn_number == 1:
         await create_conversation_summary_doc(
             conversation_id,
-            user_query,
-            agent_response
+            user_query
         )
     elif turn_number % 5 == 0:
-        interactions = conversation_history[-4:]
-        interactions.append({
-            "user_query": user_query,
-            "agent_response": agent_response,
-            "turn_number": turn_number
-        })
         await update_conversation_summary(
             conversation_id,
-            interactions
+            conversation_history
         )
     else:
         await update_conversation_summary_last_activity(conversation_id)
