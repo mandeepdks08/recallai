@@ -1,17 +1,19 @@
 import json
 import logging
-from typing import Any, AsyncIterator, Union
+from typing import Any, AsyncIterator, Union, Optional
 from uuid import uuid4
 
 from openai.types.responses import ResponseStreamEvent, ResponseUsage
 
+from data_classes.conversation_summary import ConversationSummary
 from data_classes.llm_usage import LLMUsage
 from prompts import SYSTEM_PROMPT
 from rest_models.llm_models import ToolDecisionResponse
 from rest_models.query import QueryRequest
 
 from services.conversations import fetch_conversation_history_or_raise, store_conversation_turn, \
-    create_conversation_summary_doc, update_conversation_summary, update_conversation_summary_last_activity
+    create_conversation_summary_doc, update_conversation_summary, update_conversation_summary_last_activity, \
+    fetch_conversation_summary
 from services.llm_client import llm_client
 from services.tools import AVAILABLE_TOOLS
 from services.tools_executor import execute_tool_call
@@ -20,9 +22,15 @@ logger = logging.getLogger(__name__)
 
 def _initialize_messages(
         user_query: str,
-        conversation_history: list[dict[str, Any]]
+        conversation_history: list[dict[str, Any]],
+        conversation_summary: Optional[ConversationSummary]
 ) -> list[dict[str, Any]]:
     messages = []
+    if conversation_summary and conversation_summary.summary:
+        messages.append({
+            "role": "user",
+            "content": f"Conversation summary - \n{conversation_summary.summary}"
+        })
     for history in conversation_history:
         messages.append({
             "role": "user",
@@ -139,7 +147,8 @@ async def answer_query(request: QueryRequest):
         conversation_id = str(uuid4())
         logger.info(f"Conversation id created: {conversation_id}")
 
-    messages = _initialize_messages(query, conversation_history)
+    conversation_summary = await fetch_conversation_summary(conversation_id) if conversation_history else None
+    messages = _initialize_messages(query, conversation_history, conversation_summary)
 
     agent_iterations = 0
     source_documents = set()

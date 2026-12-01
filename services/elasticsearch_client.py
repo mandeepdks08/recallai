@@ -26,6 +26,16 @@ class ElasticsearchClient:
             basic_auth=(os.environ["ELASTIC_USER"], os.environ["ELASTIC_PASSWORD"])
         )
 
+    async def get_document_by_id(
+            self,
+            index: str,
+            document_id: str
+    ):
+        return await self._es_client.get(
+            index=index,
+            id=document_id
+        )
+
     async def store_document_embeddings(
             self,
             chunks: list[Document],
@@ -67,7 +77,7 @@ class ElasticsearchClient:
     async def fetch_conversation_history(
             self,
             conversation_id: str,
-            size: Optional[int] = 20
+            size: int
     ) -> ObjectApiResponse[Any]:
         return await self._es_client.search(
             index="recallai-turns",
@@ -139,24 +149,6 @@ class ElasticsearchClient:
             )
 
         return  conversations
-
-    async def fetch_conversation_summary(
-            self,
-            conversation_id: str
-    ) -> ConversationSummary:
-        es_response = await self._es_client.get(
-            index="recallai-conversation-summaries",
-            id=conversation_id
-        )
-        source = es_response["_source"]
-        return ConversationSummary(
-            conversation_id=source["conversation_id"],
-            last_activity=_to_datetime_object(source["last_activity"]),
-            title=source["title"],
-            summary=source["summary"],
-            created_at=_to_datetime_object(source["created_at"]),
-            updated_at=_to_datetime_object(source["updated_at"])
-        )
 
     async def update_document(
             self,

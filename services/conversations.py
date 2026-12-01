@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -19,11 +20,16 @@ CONVERSATION_TURNS_INDEX = "recallai-turns"
 
 logger = logging.getLogger(__name__)
 
+def _to_datetime_object(date_time: str) -> datetime:
+    return datetime.fromisoformat(
+        date_time.replace("Z", "+00:00")
+    )
+
 def _create_conversation_summary_input(
         conversation_history: list[dict[str, Any]],
         existing_summary: str
 ) -> list[dict[str, Any]]:
-    history = conversation_history[-6:] if len(conversation_history) > 6 else conversation_history
+    history = conversation_history[-5:] if len(conversation_history) > 5 else conversation_history
     messages = []
     for item in history:
         messages.append({
@@ -91,11 +97,28 @@ async def create_conversation_summary_doc(
     )
     logger.info(f"Created conversation summary doc for conversation id {conversation_id}")
 
+async def fetch_conversation_summary(
+        conversation_id: str
+) -> ConversationSummary:
+    es_response = await es_client.get_document_by_id(
+        index="recallai-conversation-summaries",
+        document_id=conversation_id
+    )
+    source = es_response["_source"]
+    return ConversationSummary(
+        conversation_id=source["conversation_id"],
+        last_activity=_to_datetime_object(source["last_activity"]),
+        title=source["title"],
+        summary=source["summary"],
+        created_at=_to_datetime_object(source["created_at"]),
+        updated_at=_to_datetime_object(source["updated_at"])
+    )
+
 async def update_conversation_summary(
         conversation_id: str,
         conversation_history: list[dict[str, Any]]
 ):
-    conversation_summary = await es_client.fetch_conversation_summary(conversation_id)
+    conversation_summary = await fetch_conversation_summary(conversation_id)
     llm_response = await llm_client.get_response(
         model=CONVERSATION_SUMMARY_MODEL,
         instructions=CONVERSATION_SUMMARY_UPDATE_PROMPT,
@@ -104,6 +127,7 @@ async def update_conversation_summary(
             conversation_summary.summary
         )
     )
+    output_dict = json.loads(llm_response.output_text)
     now = datetime.now(timezone.utc)
     await es_client.update_document(
         index=CONVERSATION_SUMMARY_INDEX,
@@ -111,7 +135,7 @@ async def update_conversation_summary(
         updates={
             "last_activity": now,
             "updated_at": now,
-            # "title": output_dict["title"],
+            "title": output_dict["conversation_title"],
             "summary": llm_response.output_text
         }
     )
@@ -131,8 +155,11 @@ async def update_conversation_summary_last_activity(
     )
     logger.info(f"Updated last activity for conversation id {conversation_id}")
 
-async def fetch_conversation_history_or_raise(conversation_id: str) -> list[dict[str, Any]]:
-    es_response = await es_client.fetch_conversation_history(conversation_id, size=20)
+async def fetch_conversation_history_or_raise(
+        conversation_id: str,
+        limit: Optional[int] = 5
+) -> list[dict[str, Any]]:
+    es_response = await es_client.fetch_conversation_history(conversation_id, size=limit)
     hits = es_response["hits"]["hits"]
     if not hits:
         raise HTTPException(
