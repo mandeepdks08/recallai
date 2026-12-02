@@ -122,9 +122,15 @@ async def _update_elasticsearch(
             user_query
         )
     elif turn_number % 5 == 0:
+        history = conversation_history.copy()
+        history.append({
+            "user_query": user_query,
+            "agent_response": agent_response,
+            "turn_number": turn_number
+        })
         await update_conversation_summary(
             conversation_id,
-            conversation_history
+            history
         )
     else:
         await update_conversation_summary_last_activity(conversation_id)
