@@ -10,6 +10,8 @@ from services.embedder import embedding_model
 from services.llm_client import llm_client
 from utils.datetime_utils import to_datetime_object
 
+MEMORIES_INDEX = "recallai-memories"
+
 
 def _create_messages(
         user_query: str,
@@ -143,18 +145,45 @@ async def update_memories_tool(
 ) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     for item in updated_memories:
-        updated_memory = item["updated_memory"]
-        await es_client.update_document(
-            index="recallai-memories",
-            document_id=item["_id"],
-            updates={
-                "memory": updated_memory,
-                "source_turn_id": turn_id,
-                "embedding": (await embedding_model.encode_query(updated_memory)).tolist(),
-                "updated_at": now
-            }
-        )
+        await _update_memory_document(item["_id"], item["updated_memory"], turn_id, now)
     return {"result": "success"}
+
+
+async def _update_memory_document(
+        memory_id: str,
+        memory: str,
+        source_turn_id: str,
+        updated_at: datetime,
+        *,
+        refresh: bool = False
+) -> None:
+    embedding = await embedding_model.encode_query(memory)
+    await es_client.update_document(
+        index=MEMORIES_INDEX,
+        document_id=memory_id,
+        updates={
+            "memory": memory,
+            "source_turn_id": source_turn_id,
+            "embedding": embedding.tolist(),
+            "updated_at": updated_at
+        },
+        refresh=refresh
+    )
+
+
+async def update_user_memory(memory_id: str, memory: str) -> None:
+    await _update_memory_document(
+        memory_id, memory, "<user_updated>", datetime.now(timezone.utc), refresh=True
+    )
+
+
+async def delete_memories(memory_id: Optional[str] = None) -> None:
+    if memory_id is not None:
+        await es_client.delete_document(MEMORIES_INDEX, memory_id)
+        return
+
+    await es_client.refresh_indices([MEMORIES_INDEX])
+    await es_client.delete_documents(index=MEMORIES_INDEX, query={"match_all": {}})
 
 
 async def search_memories_tool(
@@ -182,3 +211,16 @@ async def search_memories_tool(
             )
         return memories
     return None
+
+
+async def list_memories() -> dict[str, list[dict[str, str]]]:
+    return {
+        "memories": [
+            {
+                "_id": hit["_id"],
+                "memory": hit["_source"]["memory"],
+                "updated_at": hit["_source"]["updated_at"]
+            }
+            async for hit in es_client.iter_memory_hits()
+        ]
+    }

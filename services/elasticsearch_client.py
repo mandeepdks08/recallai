@@ -1,7 +1,7 @@
 import os
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, AsyncIterator, Optional
 from uuid import uuid4
 
 import numpy as np
@@ -122,6 +122,17 @@ class ElasticsearchClient:
 
         await async_bulk(self._es_client, actions)
 
+    async def iter_memory_hits(self) -> AsyncIterator[dict[str, Any]]:
+        async for hit in async_scan(
+                self._es_client,
+                index="recallai-memories",
+                query={"_source": ["memory", "updated_at"]},
+                size=100,
+                ignore_unavailable=True,
+                allow_partial_search_results=False
+        ):
+            yield hit
+
     async def knn_search(
             self,
             embedding: list[float],
@@ -217,12 +228,15 @@ class ElasticsearchClient:
             self,
             index: str,
             document_id: str,
-            updates: dict[Any, Any]
+            updates: dict[Any, Any],
+            *,
+            refresh: bool = False
     ):
         await self._es_client.update(
             index=index,
             id=document_id,
-            doc=updates
+            doc=updates,
+            refresh=refresh
         )
 
 
