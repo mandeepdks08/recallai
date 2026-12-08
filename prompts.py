@@ -13,6 +13,7 @@ SYSTEM_PROMPT="""
     - Understand the user's intent and use the agent's capabilities to fulfill the user's requirements
     - Ask clarifying questions when the intent is not clear or the retrieved information has ambiguity
     - If the memories provided can be helpful to answer better, use them
+    - Before creating a new memory search for an existing memory which could be updated
     - Politely reject the requests that are beyond the agent's capabilities
 """
 
