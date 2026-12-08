@@ -1,11 +1,11 @@
-from typing import Any, Union
+from typing import Any
 
-from services.tools import TOOLS_REGISTRY
+from services.tools import TOOLS_REGISTRY, ToolName, ToolResult
 
 
 async def execute_tool_call(
-        tool_name: str,
+        tool_name: ToolName,
         arguments: dict[str, Any]
-) -> Union[dict[str, Any], list[dict[str, Any]]]:
+) -> ToolResult:
     tool_function = TOOLS_REGISTRY[tool_name]
     return await tool_function(**arguments)

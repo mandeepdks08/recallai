@@ -13,7 +13,14 @@ async def fetch_conversation_history(conversation_id: str):
     return {
         "conversation_id": conversation_id,
         "size": len(conversation_history),
-        "conversation_history": conversation_history
+        "conversation_history": [
+            {
+                "turn_number": turn.turn_number,
+                "user_query": turn.user_query,
+                "agent_response": turn.agent_response
+            }
+            for turn in conversation_history
+        ]
     }
 
 @router.get("/list")

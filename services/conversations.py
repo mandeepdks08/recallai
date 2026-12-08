@@ -26,7 +26,7 @@ def _to_datetime_object(date_time: str) -> datetime:
     )
 
 def _create_conversation_summary_input(
-        conversation_history: list[dict[str, Any]],
+        conversation_history: list[ConversationTurn],
         existing_summary: str
 ) -> list[dict[str, Any]]:
     history = conversation_history[-5:] if len(conversation_history) > 5 else conversation_history
@@ -34,11 +34,11 @@ def _create_conversation_summary_input(
     for item in history:
         messages.append({
             "role": "user",
-            "content": item["user_query"]
+            "content": item.user_query
         })
         messages.append({
             "role": "assistant",
-            "content": item["agent_response"]
+            "content": item.agent_response
         })
     messages.append({
         "role": "user",
@@ -47,13 +47,14 @@ def _create_conversation_summary_input(
     return messages
 
 async def store_conversation_turn(
+        turn_id: str,
         conversation_id: str,
         turn_number: int,
         user_query: str,
         agent_response: str,
         model: str,
         llm_usage: LLMUsage
-):
+) -> ConversationTurn:
     conversation_turn = ConversationTurn(
         turn_id=str(uuid4()),
         turn_number=turn_number,
@@ -77,6 +78,7 @@ async def store_conversation_turn(
         f"""Conversation turn created with turn id {conversation_turn.turn_id} 
         and conversation id {conversation_id}"""
     )
+    return conversation_turn
 
 async def create_conversation_summary_doc(
         conversation_id: str,
@@ -116,7 +118,7 @@ async def fetch_conversation_summary(
 
 async def update_conversation_summary(
         conversation_id: str,
-        conversation_history: list[dict[str, Any]]
+        conversation_history: list[ConversationTurn]
 ):
     conversation_summary = await fetch_conversation_summary(conversation_id)
     llm_response = await llm_client.get_response(
@@ -158,7 +160,7 @@ async def update_conversation_summary_last_activity(
 async def fetch_conversation_history_or_raise(
         conversation_id: str,
         limit: Optional[int] = 5
-) -> list[dict[str, Any]]:
+) -> list[ConversationTurn]:
     es_response = await es_client.fetch_conversation_history(conversation_id, size=limit)
     hits = es_response["hits"]["hits"]
     if not hits:
@@ -166,8 +168,24 @@ async def fetch_conversation_history_or_raise(
             status_code=400,
             detail=f"No conversation exists with the given the conversation id: {conversation_id}"
         )
-    conversation_history = [hit["_source"] for hit in hits]
-    conversation_history.sort(key=lambda turn: turn["turn_number"])
+    conversation_history = []
+    for hit in hits:
+        source = hit["_source"]
+        conversation_history.append(ConversationTurn(
+            turn_id=source["turn_id"],
+            turn_number=source["turn_number"],
+            conversation_id=source["conversation_id"],
+            user_query=source["user_query"],
+            agent_response=source["agent_response"],
+            created_at=_to_datetime_object(source["created_at"]),
+            model=source["model"],
+            input_tokens=source["input_tokens"],
+            output_tokens=source["output_tokens"],
+            reasoning_tokens=source["reasoning_tokens"],
+            cached_tokens=source["cached_tokens"],
+            cost=source["cost"]
+        ))
+    conversation_history.sort(key=lambda turn: turn.turn_number)
     return conversation_history
 
 async def conversations_list(cursor: Optional[datetime] = None) -> dict[str, Any]:

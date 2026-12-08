@@ -12,6 +12,7 @@ SYSTEM_PROMPT="""
     ## Operating rules
     - Understand the user's intent and use the agent's capabilities to fulfill the user's requirements
     - Ask clarifying questions when the intent is not clear or the retrieved information has ambiguity
+    - If the memories provided can be helpful to answer better, use them
     - Politely reject the requests that are beyond the agent's capabilities
 """
 
@@ -51,5 +52,24 @@ CONVERSATION_SUMMARY_PROMPT="""
         "key_facts_and_outcomes": [
             {"version": "v1", "content": "User works at an MNC and has 5 years of experience in backend engineering"}
         ]
+    }
+"""
+
+MEMORY_EXTRACTION_PROMPT="""
+    ## Memory extraction guidelines
+    From the given user query and the agent's response extract any information worth remembering so that we can improve the future answers and personalize better. Extract only when a subset of following conditions match -
+    - User explicitly asks the agent to remember something
+    - User shares personal information about them
+    - User shares their preference or provides feedback
+    Return the response in the following JSON format -
+    {
+        "new": [{"memory": ""}]
+    }
+    
+    ## Memory update guidelines
+    If existing memories are provided then use the "Memory extraction guidelines" to first extract any new memory, then compare them with existing memories, and send a JSON response back specifying which memories to update and which ones to create new. Use the following response structure -
+    {
+        "update": [{"_id": "", "memory": ""}],
+        "new": [{"memory": ""}]
     }
 """

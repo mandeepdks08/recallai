@@ -12,11 +12,9 @@ from elasticsearch.helpers import async_bulk
 from langchain_core.documents import Document
 
 from data_classes.conversation_summary import ConversationSummary
+from data_classes.memory import Memory
+from utils.datetime_utils import to_datetime_object
 
-def _to_datetime_object(date_time: str) -> datetime:
-    return datetime.fromisoformat(
-        date_time.replace("Z", "+00:00")
-    )
 
 class ElasticsearchClient:
     def __init__(self):
@@ -58,26 +56,47 @@ class ElasticsearchClient:
 
         await async_bulk(self._es_client, actions)
 
+    async def create_memories(
+            self,
+            memories: list[Memory]
+    ):
+        actions = (
+            {
+                "_index": "recallai-memories",
+                "_id": memory._id if memory._id else str(uuid4()),
+                "_source": {
+                    "memory": memory.memory,
+                    "source_turn_id": memory.source_turn_id,
+                    "embedding": memory.embedding,
+                    "created_at": memory.created_at,
+                    "updated_at": memory.update_at
+                }
+            }
+            for memory in memories
+        )
+
+        await async_bulk(self._es_client, actions)
+
     async def knn_search(
             self,
-            query_embedding: list[float]
+            embedding: list[float],
+            index: str
     ) -> ObjectApiResponse[Any]:
         return await self._es_client.search(
-            index="recallai-chunks",
+            index=index,
             knn={
                 "field": "embedding",
-                "query_vector": query_embedding,
+                "query_vector": embedding,
                 "k": 5,
                 "num_candidates": 50
             },
-            size=5,
-            source_includes=["text", "document_id", "metadata"]
+            size=5
         )
 
     async def fetch_conversation_history(
             self,
             conversation_id: str,
-            size: int
+            size: Optional[int]
     ) -> ObjectApiResponse[Any]:
         return await self._es_client.search(
             index="recallai-turns",
@@ -91,8 +110,7 @@ class ElasticsearchClient:
             size=size,
             sort=[
                 {"turn_number": "desc"}
-            ],
-            source_includes=["turn_number", "user_query", "agent_response"]
+            ]
         )
 
     async def save_document(
@@ -140,11 +158,11 @@ class ElasticsearchClient:
             conversations.append(
                 ConversationSummary(
                     conversation_id=source["conversation_id"],
-                    last_activity=_to_datetime_object(source["last_activity"]),
+                    last_activity=to_datetime_object(source["last_activity"]),
                     title=source["title"],
                     summary=source["summary"],
-                    created_at=_to_datetime_object(source["created_at"]),
-                    updated_at=_to_datetime_object(source["updated_at"])
+                    created_at=to_datetime_object(source["created_at"]),
+                    updated_at=to_datetime_object(source["updated_at"])
                 )
             )
 
