@@ -8,7 +8,7 @@ import numpy as np
 from elastic_transport import ObjectApiResponse
 from numpy.typing import NDArray
 from elasticsearch import AsyncElasticsearch
-from elasticsearch.helpers import async_bulk
+from elasticsearch.helpers import async_bulk, async_scan
 from langchain_core.documents import Document
 
 from data_classes.conversation_summary import ConversationSummary
@@ -22,6 +22,51 @@ class ElasticsearchClient:
             os.environ["ELASTIC_HOST"],
             ca_certs=os.environ["ELASTIC_CA_CERT"],
             basic_auth=(os.environ["ELASTIC_USER"], os.environ["ELASTIC_PASSWORD"])
+        )
+
+    async def refresh_indices(self, indices: list[str]) -> None:
+        response = await self._es_client.indices.refresh(index=indices, ignore_unavailable=True)
+        if response["_shards"]["failed"]:
+            raise RuntimeError("Elasticsearch failed to refresh one or more shards")
+
+    async def find_document_ids(self, index: str, query: dict[str, Any]) -> list[str]:
+        return [
+            hit["_id"]
+            async for hit in async_scan(
+                self._es_client,
+                index=index,
+                query={"query": query, "_source": False},
+                ignore_unavailable=True,
+                allow_partial_search_results=False
+            )
+        ]
+
+    async def update_documents(self, index: str, query: dict[str, Any], script: dict[str, Any]) -> None:
+        response = await self._es_client.update_by_query(
+            index=index,
+            query=query,
+            script=script,
+            ignore_unavailable=True,
+            refresh=True
+        )
+        if response.get("timed_out") or response.get("failures") or response.get("version_conflicts"):
+            raise RuntimeError(f"Elasticsearch did not complete the update in {index}")
+
+    async def delete_documents(self, index: str, query: dict[str, Any]) -> None:
+        response = await self._es_client.delete_by_query(
+            index=index,
+            query=query,
+            ignore_unavailable=True,
+            refresh=True
+        )
+        if response.get("timed_out") or response.get("failures") or response.get("version_conflicts"):
+            raise RuntimeError(f"Elasticsearch did not complete deletion in {index}")
+
+    async def delete_document(self, index: str, document_id: str) -> None:
+        await self._es_client.options(ignore_status=404).delete(
+            index=index,
+            id=document_id,
+            refresh=True
         )
 
     async def get_document_by_id(

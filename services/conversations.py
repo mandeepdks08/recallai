@@ -2,7 +2,6 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
-from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -17,6 +16,8 @@ CONVERSATION_SUMMARY_UPDATE_PROMPT = f"{SYSTEM_PROMPT}\n{CONVERSATION_SUMMARY_PR
 CONVERSATION_SUMMARY_MODEL = "gpt-6-luna"
 CONVERSATION_SUMMARY_INDEX = "recallai-conversation-summaries"
 CONVERSATION_TURNS_INDEX = "recallai-turns"
+MEMORIES_INDEX = "recallai-memories"
+DELETE_BATCH_SIZE = 1000
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ async def store_conversation_turn(
         llm_usage: LLMUsage
 ) -> ConversationTurn:
     conversation_turn = ConversationTurn(
-        turn_id=str(uuid4()),
+        turn_id=turn_id,
         turn_number=turn_number,
         conversation_id=conversation_id,
         user_query=user_query,
@@ -197,3 +198,30 @@ async def conversations_list(cursor: Optional[datetime] = None) -> dict[str, Any
         "conversations": conversations,
         "next_cursor": conversations[-1].last_activity if conversations else None
     }
+
+async def delete_conversation(conversation_id: str) -> None:
+    await es_client.refresh_indices([CONVERSATION_TURNS_INDEX, MEMORIES_INDEX])
+    turn_ids = await es_client.find_document_ids(
+        index=CONVERSATION_TURNS_INDEX,
+        query={"term": {"conversation_id": conversation_id}}
+    )
+
+    # Keep the original turn IDs available if marking the memories must be retried.
+    for offset in range(0, len(turn_ids), DELETE_BATCH_SIZE):
+        batch = turn_ids[offset:offset + DELETE_BATCH_SIZE]
+        await es_client.update_documents(
+            index=MEMORIES_INDEX,
+            query={"terms": {"source_turn_id": batch}},
+            script={
+                "source": "ctx._source.source_turn_id = params.deleted_turn_id",
+                "params": {"deleted_turn_id": "<deleted>"}
+            }
+        )
+
+    for offset in range(0, len(turn_ids), DELETE_BATCH_SIZE):
+        await es_client.delete_documents(
+            index=CONVERSATION_TURNS_INDEX,
+            query={"ids": {"values": turn_ids[offset:offset + DELETE_BATCH_SIZE]}}
+        )
+
+    await es_client.delete_document(CONVERSATION_SUMMARY_INDEX, conversation_id)

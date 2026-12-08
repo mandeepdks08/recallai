@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
-from services.conversations import conversations_list, fetch_conversation_history_or_raise
+from services.conversations import conversations_list, delete_conversation, fetch_conversation_history_or_raise
 
 router = APIRouter(prefix="/conversation", tags=["conversation"])
 
@@ -26,3 +26,8 @@ async def fetch_conversation_history(conversation_id: str):
 @router.get("/list")
 async def list_conversations(cursor: Optional[datetime] = None):
     return await conversations_list(cursor)
+
+@router.delete("/{conversation_id}", status_code=204)
+async def delete_conversation_route(conversation_id: str) -> Response:
+    await delete_conversation(conversation_id)
+    return Response(status_code=204)
